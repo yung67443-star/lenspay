@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LensPay Admin</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root{
+    --bg:#0b1512; --card:#122019; --card2:#0f1b15; --line:#1f3328;
+    --green:#22c55e; --green-d:#15803d; --text:#e8f3ec; --muted:#8fb3a1;
+    --amber:#fbbf24; --red:#f87171; --blue:#60a5fa;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{background:var(--bg); color:var(--text); font-family:'Segoe UI',system-ui,-apple-system,sans-serif; min-height:100vh}
+  /* ---------- login ---------- */
+  #login{position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:radial-gradient(800px 400px at 50% -10%, #16402a, var(--bg)); z-index:50}
+  #login.hidden{display:none}
+  .login-card{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:36px; width:min(420px,92vw); box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  .login-card h1{font-size:26px; margin-bottom:4px}
+  .login-card h1 span{color:var(--green)}
+  .login-card p{color:var(--muted); font-size:13px; margin-bottom:20px}
+  label{font-size:12px; color:var(--muted); display:block; margin:12px 0 6px}
+  input,select{background:#0a130f; border:1px solid var(--line); color:var(--text); border-radius:10px; padding:11px 13px; width:100%; font-size:14px; outline:none}
+  input:focus,select:focus{border-color:var(--green)}
+  button{background:var(--green); color:#04120a; border:none; border-radius:10px; padding:11px 18px; font-weight:700; font-size:14px; cursor:pointer}
+  button:hover{background:#4ade80}
+  button.ghost{background:transparent; color:var(--green); border:1px solid var(--green-d)}
+  button.danger{background:transparent; color:var(--red); border:1px solid #7f2d2d}
+  button.small{padding:6px 12px; font-size:12px; border-radius:8px}
+  #loginErr{color:var(--red); font-size:13px; margin-top:10px; min-height:18px}
+  /* ---------- layout ---------- */
+  header{display:flex; align-items:center; gap:12px; padding:14px 22px; border-bottom:1px solid var(--line); position:sticky; top:0; background:rgba(11,21,18,.95); backdrop-filter:blur(6px); z-index:10}
+  header .logo{font-size:20px; font-weight:800} header .logo span{color:var(--green)}
+  nav{display:flex; gap:6px; margin-left:18px}
+  nav button{background:transparent; color:var(--muted); padding:9px 15px; border-radius:9px; font-weight:600}
+  nav button.active{background:#173526; color:var(--green)}
+  header .sp{flex:1}
+  .live{font-size:12px; color:var(--muted)}
+  .live i{display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--green); margin-right:6px; animation:pulse 2s infinite}
+  @keyframes pulse{50%{opacity:.4}}
+  main{padding:22px; max-width:1180px; margin:0 auto}
+  section{display:none} section.active{display:block}
+  /* ---------- cards ---------- */
+  .grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; margin-bottom:20px}
+  .card{background:linear-gradient(160deg,var(--card),var(--card2)); border:1px solid var(--line); border-radius:14px; padding:18px}
+  .card .k{font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.5px}
+  .card .v{font-size:30px; font-weight:800; margin-top:6px}
+  .card .s{font-size:12px; color:var(--muted); margin-top:4px}
+  .v.green{color:var(--green)} .v.amber{color:var(--amber)} .v.red{color:var(--red)}
+  .panels{display:grid; grid-template-columns:2fr 1fr; gap:14px}
+  @media(max-width:860px){.panels{grid-template-columns:1fr}}
+  .panel{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px}
+  .panel h3{font-size:14px; margin-bottom:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.5px}
+  /* ---------- tables ---------- */
+  .toolbar{display:flex; gap:10px; margin-bottom:14px; flex-wrap:wrap}
+  .toolbar input,.toolbar select{width:auto; flex:1; min-width:140px}
+  table{width:100%; border-collapse:collapse; font-size:13px}
+  th{text-align:left; color:var(--muted); font-weight:600; padding:10px 8px; border-bottom:1px solid var(--line); font-size:11px; text-transform:uppercase}
+  td{padding:10px 8px; border-bottom:1px solid #16261e}
+  tr:hover td{background:#13241b}
+  .pill{display:inline-block; padding:3px 10px; border-radius:20px; font-size:11px; font-weight:700}
+  .pill.ACTIVE,.pill.success{background:rgba(34,197,94,.15); color:var(--green)}
+  .pill.EXPIRED,.pill.failed{background:rgba(248,113,113,.15); color:var(--red)}
+  .pill.pending{background:rgba(251,191,36,.15); color:var(--amber)}
+  .pill.FREE{background:#1b2a22; color:var(--muted)}
+  .pill.DAY{background:rgba(96,165,250,.15); color:var(--blue)}
+  .pill.WEEK{background:rgba(34,197,94,.15); color:var(--green)}
+  .pill.MONTH{background:rgba(192,132,252,.15); color:#c084fc}
+  .mono{font-family:ui-monospace,Consolas,monospace; font-size:12px}
+  .rowbtns{display:flex; gap:6px}
+  .empty{color:var(--muted); text-align:center; padding:30px; font-size:13px}
+  /* ---------- config form ---------- */
+  .cfg{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  @media(max-width:700px){.cfg{grid-template-columns:1fr}}
+  .cfg .full{grid-column:1/-1}
+  .hint{font-size:12px; color:var(--muted); margin-top:4px}
+  .toast{position:fixed; bottom:22px; left:50%; transform:translateX(-50%); background:#173526; border:1px solid var(--green-d); padding:12px 22px; border-radius:12px; font-size:14px; display:none; z-index:99}
+</style>
+</head>
+<body>
+
+<div id="login">
+  <div class="login-card">
+    <h1>Lens<span>Pay</span> Admin</h1>
+    <p>Manage passes, users, payments &amp; USSD codes.</p>
+    <label>Server URL</label>
+    <input id="inBase" placeholder="https://yourserver.com">
+    <label>Admin key</label>
+    <input id="inKey" type="password" placeholder="ADMIN_KEY from server .env">
+    <div style="height:16px"></div>
+    <button id="btnLogin" style="width:100%">Open dashboard →</button>
+    <div id="loginErr"></div>
+  </div>
+</div>
+
+<header>
+  <div class="logo">Lens<span style="color:var(--green)">Pay</span></div>
+  <nav>
+    <button data-tab="overview" class="active">Overview</button>
+    <button data-tab="users">Users</button>
+    <button data-tab="payments">Payments</button>
+    <button data-tab="ussd">USSD codes</button>
+  </nav>
+  <div class="sp"></div>
+  <div class="live"><i></i><span id="liveTxt">live</span></div>
+  <button class="ghost small" id="btnLogout">Lock</button>
+</header>
+
+<main>
+  <!-- OVERVIEW -->
+  <section id="tab-overview" class="active">
+    <div class="grid">
+      <div class="card"><div class="k">Total users</div><div class="v" id="cTotal">–</div><div class="s">every install, anonymous</div></div>
+      <div class="card"><div class="k">Active (30d)</div><div class="v green" id="cActive">–</div><div class="s">opened app recently</div></div>
+      <div class="card"><div class="k">Paying now</div><div class="v green" id="cPaying">–</div><div class="s" id="cPayMix"></div></div>
+      <div class="card"><div class="k">Expired</div><div class="v amber" id="cExpired">–</div><div class="s">need renewal nudge</div></div>
+      <div class="card"><div class="k">Revenue today</div><div class="v green" id="cRev">–</div><div class="s" id="cRevN"></div></div>
+    </div>
+    <div class="panels">
+      <div class="panel"><h3>Revenue — last 14 days (KES)</h3><canvas id="chRev" height="120"></canvas></div>
+      <div class="panel"><h3>Pass mix</h3><canvas id="chSku" height="120"></canvas></div>
+    </div>
+  </section>
+
+  <!-- USERS -->
+  <section id="tab-users">
+    <div class="toolbar">
+      <input id="uSearch" placeholder="Search uid or phone last-4…">
+      <select id="uStatus"><option value="">All statuses</option><option>ACTIVE</option><option>EXPIRED</option></select>
+      <select id="uSku"><option value="">All passes</option><option>DAY</option><option>WEEK</option><option>MONTH</option><option>FREE</option></select>
+      <button id="uGo">Search</button>
+    </div>
+    <div class="panel"><table>
+      <thead><tr><th>User</th><th>Phone</th><th>Pass</th><th>Status</th><th>Valid till</th><th>Last seen</th><th></th></tr></thead>
+      <tbody id="uRows"></tbody>
+    </table><div class="empty" id="uEmpty" style="display:none">No users match.</div></div>
+  </section>
+
+  <!-- PAYMENTS -->
+  <section id="tab-payments">
+    <div class="toolbar">
+      <select id="pStatus"><option value="">All</option><option value="success">success</option><option value="pending">pending</option><option value="failed">failed</option></select>
+      <button id="pGo">Refresh</button>
+    </div>
+    <div class="panel"><table>
+      <thead><tr><th>Reference</th><th>SKU</th><th>KES</th><th>Status</th><th>M-Pesa receipt</th><th>Created</th></tr></thead>
+      <tbody id="pRows"></tbody>
+    </table><div class="empty" id="pEmpty" style="display:none">No payments yet.</div></div>
+  </section>
+
+  <!-- USSD -->
+  <section id="tab-ussd">
+    <div class="panel">
+      <h3>Live USSD codes — edit here, phones sync when online 📡</h3>
+      <div class="cfg">
+        <div><label>M-Pesa root (*334#)</label><input id="cfg-mpesaRoot"><div class="hint">Safaricom main menu. Rarely changes.</div></div>
+        <div><label>Pochi path (menu numbers)</label><input id="cfg-pochiPath"><div class="hint">Comma path under *334#, e.g. 8,2</div></div>
+        <div><label>Store template</label><input id="cfg-storeTemplate"><div class="hint">Use {store} placeholder, e.g. *234*2*{store}#</div></div>
+        <div><label>KPLC paybill</label><input id="cfg-kplcPaybill"><div class="hint">Prepaid meters, currently 888880</div></div>
+        <div><label>Safaricom top-up template</label><input id="cfg-safTopup"><div class="hint">Use {voucher}, e.g. *141*{voucher}#</div></div>
+        <div><label>Airtel top-up template</label><input id="cfg-airtelTopup"><div class="hint">Use {voucher}, e.g. *133*{voucher}#</div></div>
+        <div class="full"><button id="cfgSave">💾 Publish to all phones</button>
+        <span class="hint"> &nbsp;Phones pick this up on next online sync (launch + 05:30/21:30). No app update needed.</span></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let BASE = localStorage.getItem('lenspay_base') || location.origin;
+let KEY = localStorage.getItem('lenspay_admin_key') || '';
+let chRev = null, chSku = null;
+
+if (localStorage.getItem('lenspay_base')) $('inBase').value = BASE;
+
+function toast(msg){ const t=$('toast'); t.textContent=msg; t.style.display='block'; setTimeout(()=>t.style.display='none',2600); }
+async function api(p, opts={}){
+  const r = await fetch(BASE + p, Object.assign({headers:{'x-admin-key':KEY,'Content-Type':'application/json'}}, opts));
+  if (r.status === 403){ throw new Error('Wrong admin key'); }
+  const j = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP '+r.status));
+  return j;
+}
+const fmtD = ms => ms ? new Date(ms).toLocaleString('en-KE',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}) : '—';
+const mask = l4 => l4 ? '••••' + l4 : '—';
+
+/* ---------- login ---------- */
+async function login(){
+  BASE = $('inBase').value.trim().replace(/\/$/,'') || location.origin;
+  KEY = $('inKey').value.trim();
+  if (!KEY){ $('loginErr').textContent = 'Enter the admin key.'; return; }
+  try { await api('/api/admin/stats'); }
+  catch(e){ $('loginErr').textContent = e.message + ' — check URL + key.'; return; }
+  localStorage.setItem('lenspay_base', BASE); localStorage.setItem('lenspay_admin_key', KEY);
+  $('login').classList.add('hidden'); loadAll();
+}
+$('btnLogin').onclick = login;
+$('inKey').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+$('btnLogout').onclick = () => { localStorage.removeItem('lenspay_admin_key'); KEY=''; $('login').classList.remove('hidden'); };
+if (KEY){ $('login').classList.add('hidden'); }
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('main section').forEach(x => x.classList.remove('active'));
+  b.classList.add('active'); $('tab-' + b.dataset.tab).classList.add('active');
+});
+
+/* ---------- overview ---------- */
+async function loadStats(){
+  const s = await api('/api/admin/stats');
+  $('cTotal').textContent = s.totalUsers; $('cActive').textContent = s.active30d;
+  $('cPaying').textContent = s.payingNow; $('cExpired').textContent = s.expired;
+  $('cRev').textContent = 'KES ' + s.revToday;
+  $('cRevN').textContent = s.paymentsToday + ' payments today';
+  $('cPayMix').textContent = `DAY ${s.bySku.DAY||0} · WEEK ${s.bySku.WEEK||0} · MONTH ${s.bySku.MONTH||0}`;
+  $('liveTxt').textContent = 'live · ' + new Date(s.at).toLocaleTimeString('en-KE',{hour:'2-digit',minute:'2-digit'});
+  if (chSku) chSku.destroy();
+  chSku = new Chart($('chSku'), {type:'doughnut',
+    data:{labels:['DAY','WEEK','MONTH','FREE'],
+      datasets:[{data:[s.bySku.DAY||0, s.bySku.WEEK||0, s.bySku.MONTH||0, s.bySku.FREE||0],
+        backgroundColor:['#60a5fa','#22c55e','#c084fc','#334155'], borderWidth:0}]},
+    options:{plugins:{legend:{position:'right',labels:{color:'#8fb3a1',boxWidth:12}}}}});
+  const d = await api('/api/admin/daily?days=14');
+  if (chRev) chRev.destroy();
+  chRev = new Chart($('chRev'), {type:'bar',
+    data:{labels:d.map(x=>x.date.slice(5)),
+      datasets:[{data:d.map(x=>x.revenue), backgroundColor:'#22c55e', borderRadius:5}]},
+    options:{plugins:{legend:{display:false}},
+      scales:{x:{ticks:{color:'#8fb3a1'}}, y:{ticks:{color:'#8fb3a1'}, grid:{color:'#1f3328'}}}}});
+}
+
+/* ---------- users ---------- */
+async function loadUsers(){
+  const q = new URLSearchParams({limit:100});
+  if ($('uSearch').value.trim()) q.set('search', $('uSearch').value.trim());
+  if ($('uStatus').value) q.set('status', $('uStatus').value);
+  if ($('uSku').value) q.set('sku', $('uSku').value);
+  const rows = await api('/api/admin/users?' + q);
+  $('uEmpty').style.display = rows.length ? 'none' : 'block';
+  $('uRows').innerHTML = rows.map(u => `<tr>
+    <td class="mono">${(u.uid||u.id||'').slice(0,10)}…</td>
+    <td class="mono">${mask(u.phoneLast4)}</td>
+    <td><span class="pill ${u.currentSku||'FREE'}">${u.currentSku||'FREE'}</span></td>
+    <td><span class="pill ${u.status}">${u.status}</span></td>
+    <td>${fmtD(u.activeUntilMs)}</td><td>${fmtD(u.lastSeenAtMs)}</td>
+    <td><div class="rowbtns">
+      <button class="ghost small" onclick="extendUser('${u.uid||u.id}')">+ days</button>
+      <button class="danger small" onclick="revokeUser('${u.uid||u.id}')">revoke</button>
+    </div></td></tr>`).join('');
+}
+async function extendUser(uid){
+  const days = prompt('Extend pass by how many days?', '7');
+  if (!days) return;
+  await api('/api/admin/users/' + uid + '/extend', {method:'POST', body:JSON.stringify({days:parseInt(days,10)})});
+  toast('Pass extended +' + days + 'd'); loadUsers(); loadStats();
+}
+async function revokeUser(uid){
+  if (!confirm('Revoke this pass immediately? Phone blocks on next check.')) return;
+  await api('/api/admin/users/' + uid + '/revoke', {method:'POST'});
+  toast('Pass revoked'); loadUsers(); loadStats();
+}
+$('uGo').onclick = loadUsers;
+
+/* ---------- payments ---------- */
+async function loadPayments(){
+  const q = $('pStatus').value ? '?status=' + $('pStatus').value + '&limit=100' : '?limit=100';
+  const rows = await api('/api/admin/payments' + q);
+  $('pEmpty').style.display = rows.length ? 'none' : 'block';
+  $('pRows').innerHTML = rows.map(p => `<tr>
+    <td class="mono">${p.id}</td><td><span class="pill ${p.sku}">${p.sku}</span></td>
+    <td><b>${p.amount}</b></td><td><span class="pill ${p.status}">${p.status}</span></td>
+    <td class="mono">${p.mpesaReceipt||'—'}</td><td>${fmtD(p.createdAtMs)}</td></tr>`).join('');
+}
+$('pGo').onclick = loadPayments;
+
+/* ---------- ussd config ---------- */
+async function loadConfig(){
+  const c = await api('/api/admin/config');
+  for (const k of ['mpesaRoot','pochiPath','storeTemplate','kplcPaybill','safTopup','airtelTopup'])
+    $('cfg-' + k).value = c[k] || '';
+}
+$('cfgSave').onclick = async () => {
+  const body = {};
+  for (const k of ['mpesaRoot','pochiPath','storeTemplate','kplcPaybill','safTopup','airtelTopup'])
+    body[k] = $('cfg-' + k).value;
+  await api('/api/admin/config', {method:'PUT', body:JSON.stringify(body)});
+  toast('📡 USSD codes published — phones sync when online');
+};
+
+async function loadAll(){ try{ await Promise.all([loadStats(), loadUsers(), loadPayments(), loadConfig()]); }catch(e){ toast(e.message); } }
+setInterval(() => { if ($('login').classList.contains('hidden')) loadStats().catch(()=>{}); }, 60000);
+if (KEY) loadAll();
+</script>
+</body>
+</html>
