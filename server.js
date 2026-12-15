@@ -117,11 +117,11 @@ app.post("/api/pass/create", appAuth, async (req, res) => {
       return res.status(500).json({ error: "server STK key not configured" });
     }
 
-    // Dedup: reuse a pending payment from the last 3 min (no double STK on double-tap)
-    const recent = await db.collection("payments")
-      .where("uid", "==", uid).where("status", "==", "pending")
-      .where("createdAtMs", ">", Date.now() - 3 * 60e3).limit(1).get();
-    if (!recent.empty) return res.json({ reference: recent.docs[0].id, reused: true });
+    // Dedup: reuse a pending payment from the last 3 min (no double STK on double-tap).
+    // Single-field query only (no composite index); the rest is filtered in memory.
+    const cand = await db.collection("payments").where("uid", "==", uid).limit(10).get();
+    const dup = cand.docs.find((d) => d.data().status === "pending" && (d.data().createdAtMs || 0) > Date.now() - 3 * 60e3);
+    if (dup) return res.json({ reference: dup.id, reused: true });
 
     const reference = `LENS-${sku}-${uid.slice(0, 6).toUpperCase()}-${Date.now()}`;
     await db.doc(`payments/${reference}`).set({
@@ -233,23 +233,26 @@ app.post("/api/onasis/webhook", async (req, res) => {
 app.get("/api/admin/stats", adminAuth, async (_req, res) => {
   try {
     const now = Date.now();
-    const [all, a30, pay] = await Promise.all([
+    // NOTE: all queries below use a SINGLE field only — no Firestore composite indexes
+    // needed, ever. Extra filtering/sorting happens in memory (fine at this scale).
+    const [all, a30, actSnap] = await Promise.all([
       db.collection("users").count().get(),
       db.collection("users").where("lastSeenAtMs", ">", now - 30 * 86400e3).count().get(),
-      db.collection("users").where("status", "==", "ACTIVE").where("activeUntilMs", ">", now).count().get(),
+      db.collection("users").where("status", "==", "ACTIVE").get(),
     ]);
+    const payCount = actSnap.docs.filter((d) => (d.data().activeUntilMs || 0) > now).length;
     const bySku = {};
     for (const sku of ["DAY", "WEEK", "MONTH", "FREE"])
       bySku[sku] = (await db.collection("users").where("currentSku", "==", sku).count().get()).data().count;
     const dayStart = nairobiDayStartMs(now);
-    const psnap = await db.collection("payments")
-      .where("status", "==", "success").where("confirmedAtMs", ">=", dayStart).get();
+    const dayAll = await db.collection("payments").where("confirmedAtMs", ">=", dayStart).get();
+    const dayDocs = dayAll.docs.filter((d) => d.data().status === "success");
     let revToday = 0; const revBySku = { DAY: 0, WEEK: 0, MONTH: 0 };
-    psnap.forEach((d) => { revToday += d.data().amount || 0; if (revBySku[d.data().sku] !== undefined) revBySku[d.data().sku] += d.data().amount || 0; });
+    dayDocs.forEach((d) => { revToday += d.data().amount || 0; if (revBySku[d.data().sku] !== undefined) revBySku[d.data().sku] += d.data().amount || 0; });
     res.json({
       totalUsers: all.data().count, active30d: a30.data().count,
-      payingNow: pay.data().count, expired: all.data().count - pay.data().count,
-      bySku, revToday, revBySku, paymentsToday: psnap.size, at: now,
+      payingNow: payCount, expired: all.data().count - payCount,
+      bySku, revToday, revBySku, paymentsToday: dayDocs.length, at: now,
     });
   } catch (e) { console.error("stats", e); res.status(500).json({ error: "internal" }); }
 });
@@ -263,11 +266,13 @@ app.get("/api/admin/daily", adminAuth, async (req, res) => {
     for (let i = days - 1; i >= 0; i--) {
       const start = nairobiDayStartMs(now) - i * 86400e3;
       const snap = await db.collection("payments")
-        .where("status", "==", "success")
         .where("confirmedAtMs", ">=", start).where("confirmedAtMs", "<", start + 86400e3).get();
-      let rev = 0; const bySku = { DAY: 0, WEEK: 0, MONTH: 0 };
-      snap.forEach((d) => { rev += d.data().amount || 0; if (bySku[d.data().sku] !== undefined) bySku[d.data().sku]++; });
-      out.push({ date: new Date(start + 3 * 3600e3).toISOString().slice(0, 10), revenue: rev, payments: snap.size, bySku });
+      let rev = 0, n = 0; const bySku = { DAY: 0, WEEK: 0, MONTH: 0 };
+      snap.forEach((d) => {
+        if (d.data().status !== "success") return;
+        n++; rev += d.data().amount || 0; if (bySku[d.data().sku] !== undefined) bySku[d.data().sku]++;
+      });
+      out.push({ date: new Date(start + 3 * 3600e3).toISOString().slice(0, 10), revenue: rev, payments: n, bySku });
     }
     res.json(out);
   } catch (e) { console.error("daily", e); res.status(500).json({ error: "internal" }); }
@@ -282,11 +287,14 @@ app.get("/api/admin/users", adminAuth, async (req, res) => {
       const d = await db.doc(`users/${search}`).get();
       return res.json(d.exists ? [Object.assign({ id: d.id }, d.data())] : []);
     }
-    let q = db.collection("users").orderBy("lastSeenAtMs", "desc").limit(limit);
-    if (req.query.status) q = db.collection("users").where("status", "==", req.query.status).orderBy("lastSeenAtMs", "desc").limit(limit);
-    const snap = await q.get();
+    // Single-field query only (no composite index); sort + extra filters in memory.
+    let snap;
+    if (req.query.status) snap = await db.collection("users").where("status", "==", req.query.status).limit(limit).get();
+    else snap = await db.collection("users").orderBy("lastSeenAtMs", "desc").limit(limit).get();
     let rows = snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
     if (req.query.sku) rows = rows.filter((r) => r.currentSku === req.query.sku);
+    rows.sort((a, b) => (b.lastSeenAtMs || 0) - (a.lastSeenAtMs || 0));
+    rows = rows.slice(0, limit);
     if (search) {
       const s = search.toLowerCase();
       rows = rows.filter((r) => (r.uid || "").includes(s) || (r.phoneLast4 || "").includes(s));
@@ -327,10 +335,12 @@ app.post("/api/admin/users/:uid/revoke", adminAuth, async (req, res) => {
 app.get("/api/admin/payments", adminAuth, async (req, res) => {
   try {
     const limit = Math.min(parseInt(req.query.limit || "100", 10) || 100, 500);
-    let q = db.collection("payments").orderBy("createdAtMs", "desc").limit(limit);
-    if (req.query.status) q = db.collection("payments").where("status", "==", req.query.status).orderBy("createdAtMs", "desc").limit(limit);
-    const snap = await q.get();
-    res.json(snap.docs.map((d) => Object.assign({ id: d.id }, d.data())));
+    let snap;
+    if (req.query.status) snap = await db.collection("payments").where("status", "==", req.query.status).limit(limit).get();
+    else snap = await db.collection("payments").orderBy("createdAtMs", "desc").limit(limit).get();
+    const rows = snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))
+      .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0)).slice(0, limit);
+    res.json(rows);
   } catch (e) { console.error("payments", e); res.status(500).json({ error: "internal" }); }
 });
 
