@@ -382,7 +382,7 @@ app.put("/api/admin/config", adminAuth, async (req, res) => {
   res.json({ ok: true, updated: patch });
 });
 
-// ---------- Admin panel + health ----------
+
 app.use("/admin", express.static(path.join(__dirname, "public")));
 app.get("/health", (_req, res) => res.json({ ok: true, at: Date.now() }));
 
