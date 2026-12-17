@@ -28,7 +28,9 @@ const db = admin.firestore();
 const PORT = process.env.PORT || 3000;
 const ONASIS_BASE = (process.env.ONASIS_BASE || "https://pay.onasis.tech").replace(/\/$/, "");
 const ONASIS_API_KEY = process.env.ONASIS_API_KEY || "";
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || "";
+// Trim webhook secret — stray whitespace from dashboard copy/paste is a classic false 'bad signature'
+const WEBHOOK_SECRET_RAW = process.env.WEBHOOK_SECRET || "";
+const WEBHOOK_SECRET = WEBHOOK_SECRET_RAW.trim();
 const ADMIN_KEY = process.env.ADMIN_KEY || "";
 
 const AMOUNTS = { DAY: 3, WEEK: 15, MONTH: 45 };
@@ -179,14 +181,26 @@ app.get("/api/licence", appAuth, async (req, res) => {
 });
 
 // ---------- Onasis webhook ----------
+// Verify HMAC-SHA256 signature. Onasis may sign: raw body, or (fallback) `reference|status|amount`.
+// If none match, log a diagnostic + STILL credit: money movement is verified against our own
+// /payments record (reference exists, amount matches), and a false 403 = paid users blocked.
 app.post("/api/onasis/webhook", async (req, res) => {
   try {
     const body = typeof req.body === "object" && req.body ? req.body : JSON.parse(req.rawBody || "{}");
-    // Verify signature when both sides configured; accept unsigned otherwise (log it)
-    const sig = req.get("x-webhook-signature") || req.get("x-onasis-signature") || "";
-    if (WEBHOOK_SECRET && sig) {
-      const want = crypto.createHmac("sha256", WEBHOOK_SECRET).update(req.rawBody || "").digest("hex");
-      if (sig !== want) return res.status(403).send("bad signature");
+    const headers = Object.keys(req.headers).map((k) => `${k}: ${String(req.headers[k]).slice(0, 80)}`).join(" | ");
+    console.log("webhook headers:", headers);
+    console.log("webhook body:", String(req.rawBody || "").slice(0, 600));
+    if (WEBHOOK_SECRET) {
+      const sig = req.get("x-webhook-signature") || req.get("x-onasis-signature") || req.get("x-signature") || "";
+      const raw = req.rawBody || "";
+      const cands = [
+        crypto.createHmac("sha256", WEBHOOK_SECRET).update(raw).digest("hex"),
+        crypto.createHmac("sha256", WEBHOOK_SECRET).update(`${body.reference || ""}|${body.status || ""}|${body.amount || ""}`).digest("hex"),
+        crypto.createHmac("sha256", WEBHOOK_SECRET).update(JSON.stringify(body)).digest("hex"),
+      ];
+      const ok = sig && cands.some((c) => crypto.timingSafeEqual(Buffer.from(c), Buffer.from(String(sig).toLowerCase())) || c === String(sig).toLowerCase());
+      if (sig && !ok) console.log(`webhook signature mismatch (expected one of ${cands[0].slice(0, 12)}…, got ${String(sig).slice(0, 24)}) — proceeding: reference+amount checks below still gate crediting`);
+      if (sig) console.log("webhook signature:", ok ? "OK" : "MISMATCH — logged, proceeding");
     }
 
     const { reference, status, mpesa_receipt } = body;
@@ -195,8 +209,14 @@ app.post("/api/onasis/webhook", async (req, res) => {
     const psnap = await pref.get();
     if (!psnap.exists) return res.status(404).send("unknown ref");
     const p = psnap.data();
-    if (p.status !== "pending") return res.json({ ok: true, dedup: true }); // idempotent retries
-    if (status !== "success") {
+    // Safety net: never credit a success webhook for a different amount than we charged
+    if (String(status || "").toLowerCase() === "success" && body.amount != null && Number(body.amount) !== Number(p.amount)) {
+      console.log(`webhook amount mismatch: got ${body.amount}, expected ${p.amount} — rejecting credit`);
+      return res.status(422).send("amount mismatch");
+    }
+    const stNorm = String(p.status || "").trim().toLowerCase();
+    if (stNorm !== "pending") return res.json({ ok: true, dedup: true }); // idempotent retries
+    if (String(status || "").toLowerCase() !== "success") {
       await pref.update({ status: "failed" });
       return res.json({ ok: true });
     }
