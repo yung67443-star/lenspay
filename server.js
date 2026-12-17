@@ -223,13 +223,14 @@ app.post("/api/onasis/webhook", async (req, res) => {
 
     const serverNow = Date.now();
     const uref = db.doc(`users/${p.uid}`);
-    const usnap = await uref.get();
+    const usnap = await uref.get().catch((e) => { console.error("webhook: user read failed:", e && (e.stack || e.message || e)); throw e; });
     const cur = usnap.exists ? (usnap.data().activeUntilMs || 0) : 0;
     const base = Math.max(serverNow, cur); // renewing early never loses days
     let activeUntil = base + DUR_MS[p.sku];
+    if (!DUR_MS[p.sku]) throw new Error(`webhook: unknown sku '${p.sku}' on payment ${reference}`);
     if (p.sku === "DAY") activeUntil = Math.max(activeUntil, dayCutoffMs(serverNow));
     const graceUntil = activeUntil + GRACE_MS;
-    const sigLic = signLicence(p.uid, activeUntil, p.sku);
+    const sigLic = signLicence(p.uid, activeUntil, p.sku); // throws if LIC_PRIVKEY_B64 missing/corrupt
 
     const batch = db.batch();
     batch.update(pref, {
@@ -241,10 +242,12 @@ app.post("/api/onasis/webhook", async (req, res) => {
       lastPaymentAtMs: serverNow, lastPaymentRef: reference, status: "ACTIVE",
       lastSeenAtMs: serverNow, sig: sigLic,
     }, { merge: true });
-    await batch.commit();
+    await batch.commit().catch((e) => { console.error("webhook: batch commit failed:", e && (e.stack || e.message || e)); throw e; });
+    console.log(`webhook: CREDITED ${reference} uid=${p.uid} sku=${p.sku} until=${new Date(activeUntil).toISOString()}`);
     res.json({ ok: true });
   } catch (e) {
-    console.error("webhook", e);
+    console.error("webhook FAILED:", (e && (e.stack || e.message)) || e);
+    if (e && e.code) console.error("webhook FAILED code:", e.code, " details:", e.details || "");
     res.status(500).send("internal");
   }
 });
