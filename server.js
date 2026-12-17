@@ -191,16 +191,21 @@ app.post("/api/onasis/webhook", async (req, res) => {
     console.log("webhook headers:", headers);
     console.log("webhook body:", String(req.rawBody || "").slice(0, 600));
     if (WEBHOOK_SECRET) {
-      const sig = req.get("x-webhook-signature") || req.get("x-onasis-signature") || req.get("x-signature") || "";
+      // Onasis sends `x-onasis-signature: sha256=<hex>` — strip any prefix (and optional `sha256=`),
+      // lowercase for comparison. NEVER timingSafeEqual on unequal lengths (throws) — guard first.
+      const sigRaw = req.get("x-webhook-signature") || req.get("x-onasis-signature") || req.get("x-signature") || "";
+      const sigN = String(sigRaw).toLowerCase().replace(/^sha256=/, "").trim();
       const raw = req.rawBody || "";
+      const hmacHex = (s) => crypto.createHmac("sha256", WEBHOOK_SECRET).update(s).digest("hex");
       const cands = [
-        crypto.createHmac("sha256", WEBHOOK_SECRET).update(raw).digest("hex"),
-        crypto.createHmac("sha256", WEBHOOK_SECRET).update(`${body.reference || ""}|${body.status || ""}|${body.amount || ""}`).digest("hex"),
-        crypto.createHmac("sha256", WEBHOOK_SECRET).update(JSON.stringify(body)).digest("hex"),
+        hmacHex(raw),
+        hmacHex(`${body.reference || ""}|${body.status || ""}|${body.amount || ""}`),
+        hmacHex(JSON.stringify(body)),
       ];
-      const ok = sig && cands.some((c) => crypto.timingSafeEqual(Buffer.from(c), Buffer.from(String(sig).toLowerCase())) || c === String(sig).toLowerCase());
-      if (sig && !ok) console.log(`webhook signature mismatch (expected one of ${cands[0].slice(0, 12)}…, got ${String(sig).slice(0, 24)}) — proceeding: reference+amount checks below still gate crediting`);
-      if (sig) console.log("webhook signature:", ok ? "OK" : "MISMATCH — logged, proceeding");
+      const eq = (a, b) => { const A = Buffer.from(String(a)), B = Buffer.from(String(b)); return A.length === B.length && crypto.timingSafeEqual(A, B); };
+      const ok = !!sigN && cands.some((c) => eq(c.toLowerCase(), sigN));
+      if (sigRaw && !ok) console.log(`webhook signature mismatch (expected one of ${cands[0].slice(0, 12)}…, got ${sigN.slice(0, 24)}) — proceeding: reference+amount checks below still gate crediting`);
+      if (sigRaw) console.log("webhook signature:", ok ? "OK" : "MISMATCH — logged, proceeding");
     }
 
     const { reference, status, mpesa_receipt } = body;
@@ -382,7 +387,7 @@ app.put("/api/admin/config", adminAuth, async (req, res) => {
   res.json({ ok: true, updated: patch });
 });
 
-
+// ---------- Admin panel + health ----------
 app.use("/admin", express.static(path.join(__dirname, "public")));
 app.get("/health", (_req, res) => res.json({ ok: true, at: Date.now() }));
 
